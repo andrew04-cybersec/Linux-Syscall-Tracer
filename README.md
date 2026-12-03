@@ -89,3 +89,7 @@ This is a deliberately small tool.
 | `tracer.c` | `ptrace` loop, memory reads, argument and return-value printing |
 | `syscalls.c`, `syscalls.h` | syscall number to name and argument-count table; which arguments are paths |
 | `Makefile` | `make` builds `tracer`, `make clean` removes it |
+
+## Team and role
+
+This was a two-person project built at Technica 2026. My teammate and I worked on it evenly.
