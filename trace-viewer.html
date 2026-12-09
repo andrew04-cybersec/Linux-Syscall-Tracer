@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Linux Syscall Tracer · Trace viewer</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5ef;color:#182e28;font:16px "Inter",system-ui,sans-serif}header{background:#13382f;color:white;padding:19px 6vw;display:flex;align-items:center;gap:14px;font-weight:650}header b{color:#d5fa89;font:700 19px monospace}main{max-width:1200px;margin:auto;padding:42px 5vw}h1{font-size:clamp(32px,5vw,58px);letter-spacing:-.06em;margin:0}h2{font-size:19px;margin:0}p{color:#54645c}.bar,.tools,footer{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.bar{margin-bottom:26px}button,input,select{font:inherit;border:1px solid #bbc7bb;border-radius:7px;padding:10px 14px;background:white;color:inherit}button,select{cursor:pointer}button:disabled{opacity:.45;cursor:default}.primary{background:#d1ef96;border-color:#a4bd79;font-weight:650}.stats{display:flex;border-block:1px solid #c8d1c5;padding:20px 0;margin-bottom:28px}.stat{flex:1;padding-left:6%;border-left:1px solid #c8d1c5}.stat:first-child{padding-left:0;border:0}.stat strong{display:block;font-size:32px;letter-spacing:-.05em}.stat span,small{color:#516358;font-size:13px}.panel{background:white;border:1px solid #cbd5c9;border-radius:12px;overflow:hidden}.tools,footer{padding:16px 20px}.controls{display:flex;gap:8px;flex-wrap:wrap}input{min-width:0;width:210px}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left;font:14px "IBM Plex Mono",monospace}td,th{padding:12px 16px;border-bottom:1px solid #dee5db}th{background:#ecf1e8;color:#4e6054;font:600 13px system-ui}.line{color:#637368;width:60px}.call{font-weight:bold;color:#185b49}.args{white-space:pre-wrap;overflow-wrap:anywhere;min-width:210px}.bad{color:#963720}.raw{background:#faf6ef}footer button{font-size:13px;padding:6px 10px}#source{overflow-wrap:anywhere}#notice:empty{display:none}details{margin-top:20px;color:#485c50}summary{cursor:pointer}code{overflow-wrap:anywhere}@media(max-width:600px){main{padding:26px 14px}.stat{padding-left:12px}.tools{align-items:flex-start}.controls{width:100%}input{flex:1;width:135px}}
+</style></head><body><header><b aria-hidden="true">[›_]</b> Linux Syscall Tracer</header><main><div class="bar"><div><h1>Trace viewer</h1><p id="source">README sample · ls -l -a -h /tmp</p></div><button class="primary" id="open">Open trace file</button><input hidden type="file" id="file"></div>
+<div class="stats"><div class="stat"><strong id="total"></strong><span>System calls</span></div><div class="stat"><strong id="unique"></strong><span>Distinct calls</span></div><div class="stat"><strong id="failed"></strong><span>Failed calls</span></div></div>
+<p role="status" id="notice"></p><section class="panel"><div class="tools"><h2>Event log</h2><div class="controls"><input type="search" id="query" aria-label="Search trace" placeholder="Search calls or arguments"><select id="filter" aria-label="Filter events"><option value="all">All events</option><option value="failed">Failed calls</option><option value="ok">Successful calls</option><option value="raw">Other output</option></select></div></div><div class="scroll"><table><thead><tr><th>Line</th><th>System call</th><th>Arguments</th><th>Return value</th></tr></thead><tbody id="events"></tbody></table></div><footer><small id="range" aria-live="polite"></small><div><button id="prev">Previous</button> <button id="next">Next</button></div></footer></section>
+<details><summary>How to capture a trace</summary><p>In the tracer’s build directory on x86-64 Linux, run <code>./tracer ls -l /tmp 2&gt; trace.log</code>. Open the saved log here. The viewer reads it locally in your browser.</p></details></main>
+<script>
+const sample = `execve("/usr/local/sbin/ls", ["ls", "-l", "-a", "-h", "/tmp", ...], 0x614cf989ed68) = -1 (No such file or directory)
+execve("/usr/bin/ls", ["ls", "-l", "-a", "-h", "/tmp", ...], 0x614cf989ed68) = 0
+brk(0x0) = 0x5d38e95c3000
+openat(0xffffff9c, "/etc/ld.so.cache", 0x80000, 0x0) = 3
+read(0x3, 0x7ffd50740ce8, 0x340) = 832`;
+const el = id => document.getElementById(id);
+const pageSize = 100;
+let rows = [], matches = [], page = 0;
+function loadTrace(text) {
+  rows = [];
+  const names = new Set();
+  let calls = 0, failures = 0;
+  for (const [index, line] of text.split(/\r?\n/).entries()) {
+    if (!line.trim()) continue;
+    const match = /^(\w+)\((.*)\) = (-?(?:0x[\da-fA-F]+|\d+)(?: \(.*\))?)$/.exec(line);
+    let kind = 'raw';
+    if (match) {
+      kind = /^-1 \(/.test(match[3]) ? 'failed' : 'ok';
+      calls++;
+      if (kind === 'failed') failures++;
+      names.add(match[1]);
+    }
+    rows.push({number:index + 1, line, kind, match});
+  }
+  el('total').textContent = calls.toLocaleString();
+  el('unique').textContent = names.size;
+  el('failed').textContent = failures.toLocaleString();
+  el('query').value = '';
+  el('filter').value = 'all';
+  applyFilters();
+}
+function applyFilters() {
+  const query = el('query').value.toLowerCase(), kind = el('filter').value;
+  matches = rows.filter(row => (kind === 'all' || row.kind === kind) && row.line.toLowerCase().includes(query));
+  page = 0;
+  render();
+}
+function render() {
+  const body = el('events');
+  body.replaceChildren();
+  const start = page * pageSize, end = Math.min(start + pageSize, matches.length);
+  for (const row of matches.slice(start,end)) {
+    const tr = body.insertRow();
+    const cell = (value, style) => {
+      const td = tr.insertCell();
+      td.textContent = value;
+      td.className = style;
+      return td;
+    };
+    cell(row.number,'line');
+    if (row.match) {
+      cell(row.match[1],'call');
+      cell(row.match[2] || '—','args');
+      cell(row.match[3],row.kind === 'failed' ? 'bad' : '');
+    } else {
+      cell(row.line,'args raw').colSpan = 3;
+    }
+  }
+  el('range').textContent = matches.length ? (start+1)+'–'+end+' of '+matches.length+' events' : (rows.length ? 'No matching events' : 'This trace is empty');
+  el('prev').disabled = page === 0;
+  el('next').disabled = end >= matches.length;
+}
+el('prev').onclick = () => { page--; render(); };
+el('next').onclick = () => { page++; render(); };
+el('query').oninput = applyFilters;
+el('filter').onchange = applyFilters;
+el('open').onclick = () => el('file').click();
+el('file').onchange = async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  el('open').disabled = true;
+  try {
+    loadTrace(await file.text());
+    el('source').textContent = file.name;
+    el('notice').textContent = '';
+  } catch {
+    el('notice').textContent = 'Could not read this file. Try a plain-text trace log.';
+  } finally {
+    event.target.value = '';
+    el('open').disabled = false;
+  }
+};
+loadTrace(sample);
+</script></body></html>
